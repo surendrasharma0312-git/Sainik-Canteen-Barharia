@@ -36,7 +36,7 @@ function sendGeminiError(
     message?: unknown;
   };
   const rawMessage = String(err.message ?? error ?? '');
-  const match = rawMessage.match(/\\b(408|429|500|502|503|504)\\b/);
+  const match = rawMessage.match(/\b(408|429|500|502|503|504)\b/);
   const statusValue = Number(err.status ?? err.code ?? match?.[1] ?? 0);
   const status = statusValue === 429 ? 429 : [408, 500, 502, 503, 504].includes(statusValue) ? 503 : 500;
 
