@@ -20,6 +20,37 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
+
+/**
+ * Convert transient Gemini outages into a consistent API response.
+ * The SDK retry policy below retries temporary HTTP failures before this runs.
+ */
+function sendGeminiError(
+  res: { status: (code: number) => { json: (body: { error: string }) => unknown } },
+  error: unknown,
+  fallback: string,
+): void {
+  const err = (error && typeof error === 'object' ? error : {}) as {
+    status?: unknown;
+    code?: unknown;
+    message?: unknown;
+  };
+  const rawMessage = String(err.message ?? error ?? '');
+  const match = rawMessage.match(/\b(408|429|500|502|503|504)\b/);
+  const statusValue = Number(err.status ?? err.code ?? match?.[1] ?? 0);
+  const status = statusValue === 429 ? 429 : [408, 500, 502, 503, 504].includes(statusValue) ? 503 : 500;
+
+  // Keep provider internals in server logs; return a clear, safe message to the app.
+  console.error('Gemini API request failed:', { status: statusValue || 'unknown', message: rawMessage });
+  const message =
+    status === 503
+      ? 'AI service is temporarily busy. We retried automatically; please try again in a minute.'
+      : status === 429
+        ? 'AI request limit reached. Please wait a little and try again.'
+        : fallback;
+  res.status(status).json({ error: message });
+}
+
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -30,6 +61,16 @@ function createGeminiClient(): GoogleGenAI {
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
+      },
+      // Retry transient overloads/network failures for every Gemini feature.
+      // attempts includes the first request: 1 original + 3 retries.
+      retryOptions: {
+        attempts: 4,
+        initialDelay: 1,
+        expBase: 2,
+        maxDelay: 8,
+        jitter: 0.5,
+        httpStatusCodes: [408, 429, 500, 502, 503, 504],
       },
     },
   });
@@ -712,10 +753,7 @@ async function startServer() {
         mode,
       });
     } catch (error) {
-      console.error('Gemini chat error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Failed to reach Gemini assistant.';
-      res.status(500).json({ error: message });
+      sendGeminiError(res, error, 'Failed to reach Gemini assistant.');
     }
   });
 
@@ -860,10 +898,7 @@ Instructions:
         unmatchedItems: (parsed.unmatchedItems || []).slice(0, 20),
       });
     } catch (error) {
-      console.error('Gemini scan-list error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Unable to scan shopping list.';
-      res.status(500).json({ error: message });
+      sendGeminiError(res, error, 'Unable to scan shopping list.');
     }
   });
 
@@ -970,10 +1005,7 @@ Rules:
         tips: (parsed.tips || []).slice(0, 4),
       });
     } catch (error) {
-      console.error('Gemini smart-basket error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Unable to generate smart basket.';
-      res.status(500).json({ error: message });
+      sendGeminiError(res, error, 'Unable to generate smart basket.');
     }
   });
 
@@ -1040,10 +1072,7 @@ Rules:
         mimeType: 'audio/wav',
       });
     } catch (error) {
-      console.error('Gemini TTS error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Unable to generate voice audio.';
-      res.status(500).json({ error: message });
+      sendGeminiError(res, error, 'Unable to generate voice audio.');
     }
   });
 
@@ -1146,10 +1175,7 @@ Generate accurate, realistic Indian retail listing details:
 
       res.json(parsed);
     } catch (error) {
-      console.error('Gemini admin product-autofill error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Unable to auto-fill product details.';
-      res.status(500).json({ error: message });
+      sendGeminiError(res, error, 'Unable to auto-fill product details.');
     }
   });
 
@@ -1240,10 +1266,7 @@ Provide:
 
       res.json(parsed);
     } catch (error) {
-      console.error('Gemini admin business-insights error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Unable to generate store operations briefing.';
-      res.status(500).json({ error: message });
+      sendGeminiError(res, error, 'Unable to generate store operations briefing.');
     }
   });
 
@@ -1280,10 +1303,7 @@ Provide:
 
       res.json({ text: (response.text || '').trim() });
     } catch (error) {
-      console.error('Gemini transcribe error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Audio transcription failed.';
-      res.status(500).json({ error: message });
+      sendGeminiError(res, error, 'Audio transcription failed.');
     }
   });
 
@@ -1404,10 +1424,11 @@ Provide:
         clientWs.send(
           JSON.stringify({
             type: 'error',
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Unable to start live voice conversation.',
+            error: /\b503\b|UNAVAILABLE|high demand/i.test(
+              error instanceof Error ? error.message : String(error),
+            )
+              ? 'AI voice service is temporarily busy. Please try again in a minute.'
+              : 'Unable to start live voice conversation.',
           }),
         );
         clientWs.close();
