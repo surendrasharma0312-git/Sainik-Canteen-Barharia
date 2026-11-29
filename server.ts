@@ -1424,7 +1424,7 @@ Provide:
         clientWs.send(
           JSON.stringify({
             type: 'error',
-            error: /\\b503\\b|UNAVAILABLE|high demand/i.test(
+            error: /\b503\b|UNAVAILABLE|high demand/i.test(
               error instanceof Error ? error.message : String(error),
             )
               ? 'AI voice service is temporarily busy. Please try again in a minute.'
