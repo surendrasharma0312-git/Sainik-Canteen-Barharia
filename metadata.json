@@ -1,0 +1,11 @@
+{
+  "name": "Sainik Canteen Barharia",
+  "description": "Mobile-first grocery, personal care, home essentials, and electronics delivery  app for Sainik Canteen in Barharia, Siwan, Bihar.",
+  "requestFramePermissions": [
+    "microphone",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

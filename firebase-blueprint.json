@@ -1,0 +1,459 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Account profile with backend-enforced role, suspension state, and session revocation timestamp.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "role": { "type": "string", "enum": ["customer", "delivery", "delivery_partner", "admin", "owner"] },
+        "isOnline": { "type": "boolean" },
+        "isSuspended": { "type": "boolean" },
+        "sessionRevokedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "isOnline", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "User Private Contact Info",
+      "description": "Isolated PII document containing phone number, saved delivery addresses, wishlist IDs, and optional FCM token.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phone": { "type": "string", "maxLength": 15 },
+        "savedAddresses": { "type": "array", "description": "Bounded up to 5 saved delivery addresses" },
+        "wishlistIds": { "type": "array", "description": "Bounded up to 50 wishlisted product IDs" },
+        "fcmToken": { "type": "string", "maxLength": 512 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "phone", "savedAddresses", "updatedAt"]
+    },
+    "UserSessionRecord": {
+      "title": "User Active Session",
+      "description": "Device session activity entry for new-device alerts and remote session visibility.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userAgentShort": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastActiveAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "deviceLabel", "userAgentShort", "createdAt", "lastActiveAt"]
+    },
+    "AdminRecord": {
+      "title": "Authorized Admin Record",
+      "description": "Owner-granted Admin authority and granular feature permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "permissions": { "type": "object" },
+        "isSuspended": { "type": "boolean" },
+        "invitedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "permissions", "isSuspended", "invitedByUid", "createdAt", "updatedAt"]
+    },
+    "DeliveryBoyProfile": {
+      "title": "Delivery Partner Registry",
+      "description": "Approved delivery partners, online/offline availability, suspension status, and vehicle info.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "phone": { "type": "string", "minLength": 10, "maxLength": 15 },
+        "vehicleInfo": { "type": "string", "maxLength": 80 },
+        "isApproved": { "type": "boolean" },
+        "isSuspended": { "type": "boolean" },
+        "isOnline": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "phone", "isApproved", "isOnline", "updatedAt"]
+    },
+    "StaffInvitation": {
+      "title": "Staff Invitation",
+      "description": "Owner-issued Admin invite or Owner/Admin-issued Delivery Partner invite.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "targetRole": { "type": "string", "enum": ["admin", "delivery_partner"] },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 15 },
+        "vehicleInfo": { "type": "string", "maxLength": 80 },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "invitedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invitedByEmail": { "type": "string", "format": "email", "maxLength": 150 },
+        "acceptedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "targetRole", "displayName", "status", "invitedByUid", "invitedByEmail", "createdAt", "updatedAt"]
+    },
+    "OwnershipConfig": {
+      "title": "Single Active Owner Authority",
+      "description": "Authoritative singleton record defining the sole active Owner/Super Admin.",
+      "type": "object",
+      "properties": {
+        "currentOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "currentOwnerEmail": { "type": "string", "format": "email", "maxLength": 150 },
+        "currentOwnerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "previousOwnerUid": { "type": "string", "maxLength": 128 },
+        "transferredAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["currentOwnerUid", "currentOwnerEmail", "currentOwnerName", "updatedAt"]
+    },
+    "OwnershipTransferRequest": {
+      "title": "Ownership Transfer Record",
+      "description": "Permanent auditable record of an ownership transfer request and acceptance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromOwnerEmail": { "type": "string", "format": "email", "maxLength": 150 },
+        "toUserEmail": { "type": "string", "format": "email", "maxLength": 150 },
+        "toUserUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending_recipient", "completed", "cancelled", "declined"] },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "reauthenticatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fromOwnerUid", "fromOwnerEmail", "toUserEmail", "status", "reason", "createdAt", "updatedAt"]
+    },
+    "CategoryItem": {
+      "title": "Product Category",
+      "description": "Admin-configurable catalog category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "shortLabel": { "type": "string", "minLength": 2, "maxLength": 30 },
+        "description": { "type": "string", "maxLength": 200 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "shortLabel", "sortOrder", "isActive", "updatedAt"]
+    },
+    "CouponItem": {
+      "title": "Offer Coupon",
+      "description": "Admin-managed discount coupon code for customer checkout.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 30, "pattern": "^[A-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "discountPercent": { "type": "number" },
+        "minOrderAmount": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "title", "discountPercent", "minOrderAmount", "isActive", "updatedAt"]
+    },
+    "Product": {
+      "title": "Store Product",
+      "description": "Catalog item in Sainik Canteen Barharia across grocery, personal care, home essentials, electronics, and custom categories.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "hindiName": { "type": "string", "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-z0-9_\\-]+$" },
+        "price": { "type": "number" },
+        "mrp": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "stockQty": { "type": "number" },
+        "image": { "type": "string", "maxLength": 500 },
+        "fallbackTone": { "type": "string", "enum": ["amber", "emerald", "sky", "slate"] },
+        "inStock": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "popular": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "price", "mrp", "unit", "fallbackTone", "inStock", "updatedAt"]
+    },
+    "StoreSettings": {
+      "title": "Store Settings",
+      "description": "Admin-configurable delivery radius (KM), store origin coordinates, delivery charges, free threshold, store availability, and active offers.",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "isStoreOpen": { "type": "boolean" },
+        "deliveryFee": { "type": "number" },
+        "freeDeliveryThreshold": { "type": "number" },
+        "acceptTimeoutSeconds": { "type": "number" },
+        "maxDeliveryRadiusKm": { "type": "number", "description": "Maximum delivery radius in kilometers from Sainik Canteen Barharia (0.5 to 100)" },
+        "canteenLat": { "type": "number", "description": "Configured Sainik Canteen Barharia origin latitude" },
+        "canteenLng": { "type": "number", "description": "Configured Sainik Canteen Barharia origin longitude" },
+        "serviceAreas": { "type": "array" },
+        "activeOfferTitle": { "type": "string", "maxLength": 120 },
+        "activeOfferCode": { "type": "string", "maxLength": 30 },
+        "activeOfferPercent": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeName", "isStoreOpen", "deliveryFee", "freeDeliveryThreshold", "acceptTimeoutSeconds", "maxDeliveryRadiusKm", "updatedAt"]
+    },
+    "OrderSummary": {
+      "title": "Order Summary (PII-Free)",
+      "description": "Order dispatch and status record without customer phone or street address, safe for broadcast to approved active delivery partners.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerFirstName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "locality": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "items": { "type": "array" },
+        "itemCount": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash on Delivery (COD)", "UPI on Delivery"] },
+        "status": { "type": "string", "enum": ["Broadcasted", "Assigned", "Preparing", "Picked Up", "Out for Delivery", "Delivered", "Cancelled"] },
+        "assignedDeliveryBoyId": { "type": "string", "maxLength": 128 },
+        "assignedDeliveryBoyName": { "type": "string", "maxLength": 100 },
+        "timeoutEscalated": { "type": "boolean" },
+        "orderInstructions": { "type": "string", "maxLength": 300, "description": "Optional customer delivery or packing instructions visible to delivery partners" },
+        "cancelReason": { "type": "string", "maxLength": 200 },
+        "customerRating": { "type": "number", "description": "Integer 1 to 5 star rating submitted by customer after delivery" },
+        "customerReview": { "type": "string", "maxLength": 500 },
+        "ratedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "customerId", "customerFirstName", "locality", "items", "itemCount", "subtotal", "deliveryFee", "discountAmount", "total", "paymentMethod", "status", "timeoutEscalated", "createdAt", "updatedAt"]
+    },
+    "OrderPrivateDeliveryDetails": {
+      "title": "Order Private Delivery Details",
+      "description": "Isolated customer PII for an order (full name, phone, house/street address, landmark, verified GPS coordinates and distance). Readable only by customer owner, assigned delivery partner, and authorized admin/owner.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "pattern": "^[6-9][0-9]{9}$", "maxLength": 10 },
+        "houseNumber": { "type": "string", "maxLength": 60 },
+        "address": { "type": "string", "minLength": 5, "maxLength": 240 },
+        "locality": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "landmark": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "customerId", "customerName", "phone", "address", "locality", "landmark", "createdAt"]
+    },
+    "ActiveDeliveryLocation": {
+      "title": "Temporary Active Delivery Location Session",
+      "description": "Ephemeral real-time GPS location of the assigned delivery partner strictly while the order status is Out for Delivery. Deleted immediately on Delivered, Cancelled, or reassignment.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deliveryPartnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deliveryPartnerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "deliveryPartnerPhone": { "type": "string", "maxLength": 15 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "heading": { "type": "number" },
+        "speed": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "customerId", "deliveryPartnerId", "deliveryPartnerName", "lat", "lng", "isActive", "startedAt", "updatedAt"]
+    },
+    "OrderTrackingPublic": {
+      "title": "Public Order Tracking Status",
+      "description": "PII-free live tracking projection keyed by Order Number for Order Tracking lookup.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["Broadcasted", "Assigned", "Preparing", "Picked Up", "Out for Delivery", "Delivered", "Cancelled"] },
+        "locality": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "itemCount": { "type": "number" },
+        "total": { "type": "number" },
+        "assignedRiderFirstName": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "customerId", "status", "locality", "itemCount", "total", "createdAt", "updatedAt"]
+    },
+    "CodCollectionRecord": {
+      "title": "COD Collection & Settlement Record",
+      "description": "Order-wise Cash on Delivery collection recorded by assigned rider and verified by authorized Admin/Owner.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deliveryPartnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deliveryPartnerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "expectedAmount": { "type": "number" },
+        "collectedAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending_collection", "collected_pending_verification", "verified_settled"] },
+        "notes": { "type": "string", "maxLength": 240 },
+        "collectedAt": { "type": "string", "format": "date-time" },
+        "verifiedByUid": { "type": "string", "maxLength": 128 },
+        "verifiedByEmail": { "type": "string", "maxLength": 150 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "customerId", "deliveryPartnerId", "deliveryPartnerName", "expectedAmount", "collectedAmount", "status", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "Append-Only Security Audit Log",
+      "description": "Immutable operational and security log entry (actor, role, action, target, timestamp).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 150 },
+        "actorRole": { "type": "string", "enum": ["customer", "delivery_partner", "admin", "owner"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "In-App Notification",
+      "description": "Order broadcast, assignment, status update, security alert, and admin timeout escalation alerts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetRole": { "type": "string", "enum": ["customer", "delivery", "delivery_partner", "admin", "owner"] },
+        "orderId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "type": { "type": "string", "enum": ["new_order_broadcast", "order_taken", "order_status", "admin_timeout_alert", "security_alert"] },
+        "readBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "targetRole", "orderId", "title", "body", "type", "readBy", "createdAt"]
+    },
+    "OrderFeedback": {
+      "title": "Delivered Order Feedback",
+      "description": "PII-free customer rating, experience tags, written review, and optional Admin/Owner response keyed 1:1 by delivered orderId.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerFirstName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "locality": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "deliveryPartnerId": { "type": "string", "maxLength": 128 },
+        "deliveryPartnerName": { "type": "string", "maxLength": 100 },
+        "overallRating": { "type": "number" },
+        "deliveryRating": { "type": "number" },
+        "productQualityRating": { "type": "number" },
+        "tags": { "type": "array", "description": "Bounded up to 6 allowlisted experience tags" },
+        "comment": { "type": "string", "maxLength": 500 },
+        "adminResponse": { "type": "string", "maxLength": 400 },
+        "adminRespondedByEmail": { "type": "string", "maxLength": 150 },
+        "adminRespondedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "customerId", "customerFirstName", "locality", "overallRating", "deliveryRating", "productQualityRating", "tags", "comment", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User role, suspension flag, session revocation timestamp, and basic profile."
+    },
+    "/users/{uid}/private/contact": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII (phone, saved addresses, wishlist IDs, FCM token)."
+    },
+    "/users/{uid}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/UserSessionRecord" },
+      "description": "Per-user device session log for login activity & force-logout support."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Owner-managed Admin authority and granular feature permissions."
+    },
+    "/delivery_boys/{uid}": {
+      "schema": { "$ref": "#/entities/DeliveryBoyProfile" },
+      "description": "Approved delivery partner directory, suspension flag, and online status."
+    },
+    "/staff_invitations/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvitation" },
+      "description": "Controlled staff onboarding invitations (Owner invites Admin; Owner/Admin invites Delivery Partner)."
+    },
+    "/settings/ownership": {
+      "schema": { "$ref": "#/entities/OwnershipConfig" },
+      "description": "Singleton active Owner / Super Admin record."
+    },
+    "/ownership_transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/OwnershipTransferRequest" },
+      "description": "Permanent auditable ownership transfer workflow records."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CategoryItem" },
+      "description": "Admin-configurable product categories."
+    },
+    "/coupons/{code}": {
+      "schema": { "$ref": "#/entities/CouponItem" },
+      "description": "Admin-managed promotional discount coupons."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Public storefront product catalog."
+    },
+    "/settings/store": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Store settings, delivery charges, service areas, and active offer banner."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderSummary" },
+      "description": "PII-free order dispatch and lifecycle state."
+    },
+    "/orders/{orderId}/private/deliveryDetails": {
+      "schema": { "$ref": "#/entities/OrderPrivateDeliveryDetails" },
+      "description": "Restricted customer address & phone readable only by customer owner, assigned delivery partner, and authorized admin/owner."
+    },
+    "/order_tracking/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderTrackingPublic" },
+      "description": "PII-free public order tracking status document keyed by order number."
+    },
+    "/cod_collections/{orderId}": {
+      "schema": { "$ref": "#/entities/CodCollectionRecord" },
+      "description": "Order-wise COD collection recorded by assigned rider and verified by Admin/Owner."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Append-only operational and security audit trail."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "In-app notification feed for broadcast alerts, order updates, security alerts, and admin escalations."
+    },
+    "/active_delivery_locations/{orderId}": {
+      "schema": { "$ref": "#/entities/ActiveDeliveryLocation" },
+      "description": "Temporary live GPS location session strictly active while order status is Out for Delivery; deleted immediately upon Delivered, Cancelled, or reassignment."
+    },
+    "/order_feedback/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderFeedback" },
+      "description": "Customer post-delivery order ratings, tags, comments, and optional Admin/Owner replies keyed 1:1 by delivered orderId."
+    }
+  }
+}
