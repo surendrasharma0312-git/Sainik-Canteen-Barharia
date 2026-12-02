@@ -528,6 +528,23 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidProductReview(data) {
+      return data.keys().hasAll([
+          'id', 'productId', 'userId', 'userDisplayName', 'rating', 'comment', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'productId', 'userId', 'userDisplayName', 'rating', 'comment', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.productId) &&
+        isValidId(data.userId) &&
+        data.userDisplayName is string && data.userDisplayName.size() >= 1 && data.userDisplayName.size() <= 80 &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() <= 600 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION RULES
     // =========================================================================
@@ -1252,6 +1269,29 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(orderId) && isVerifiedOwner();
+    }
+
+    match /product_reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isValidId(reviewId) && isVerifiedUser() && isValidProductReview(incoming()) &&
+        incoming().id == reviewId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(reviewId) && isVerifiedUser() &&
+        existing().userId == request.auth.uid &&
+        isValidProductReview(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().productId == existing().productId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['userDisplayName', 'rating', 'comment', 'updatedAt']);
+      allow delete: if isValidId(reviewId) && isVerifiedUser() && (
+        existing().userId == request.auth.uid ||
+        hasAdminPerm('manageProducts')
+      );
     }
   }
 }

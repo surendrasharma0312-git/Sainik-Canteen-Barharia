@@ -372,6 +372,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orderId", "customerId", "customerFirstName", "locality", "overallRating", "deliveryRating", "productQualityRating", "tags", "comment", "createdAt", "updatedAt"]
+    },
+    "ProductReview": {
+      "title": "ProductReview",
+      "description": "Public customer star rating and review for a storefront product with reviewer display name.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userDisplayName": { "type": "string", "maxLength": 80 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "userId", "userDisplayName", "rating", "comment", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -454,6 +470,10 @@
     "/order_feedback/{orderId}": {
       "schema": { "$ref": "#/entities/OrderFeedback" },
       "description": "Customer post-delivery order ratings, tags, comments, and optional Admin/Owner replies keyed 1:1 by delivered orderId."
+    },
+    "/product_reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ProductReview" },
+      "description": "Publicly readable customer star ratings and written reviews for storefront products with reviewer display names."
     }
   }
 }

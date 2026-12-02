@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Product, StoreSettings } from '../types/canteen';
+import { formatAiError, postAiEndpoint, sanitizeAiErrorMessage } from '../utils/aiClient';
 import { ProductImage } from './ProductImage';
 import { VoiceMicButton } from './VoiceMicButton';
 
@@ -334,18 +335,16 @@ export function CanteenAIAssistant({
     setTtsState({ messageId, status: 'loading' });
 
     try {
-      const res = await fetch('/api/gemini/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, voiceName: 'Kore' }),
-      });
-      const data = (await res.json()) as {
+      const data = await postAiEndpoint<{
         audioBase64?: string;
         mimeType?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.audioBase64) {
-        throw new Error(data.error || 'Could not generate speech audio.');
+      }>(
+        '/api/gemini/tts',
+        { text, voiceName: 'Kore' },
+        { fallbackError: 'Unable to play voice readout right now.' },
+      );
+      if (!data.audioBase64) {
+        throw new Error('Could not generate speech audio. Please try again.');
       }
 
       const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
@@ -363,7 +362,7 @@ export function CanteenAIAssistant({
       await audio.play();
     } catch (err) {
       setTtsState({ messageId: null, status: 'idle' });
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to play voice readout.');
+      setErrorMsg(formatAiError(err, 'Unable to play voice readout right now.'));
     }
   };
 
@@ -399,29 +398,22 @@ export function CanteenAIAssistant({
         });
       }
 
-      const res = await fetch('/api/gemini/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postAiEndpoint<{
+        text?: string;
+        webSources?: GroundingWebSource[];
+        mapSources?: GroundingMapSource[];
+        suggestedItems?: SuggestedCatalogItem[];
+      }>(
+        '/api/gemini/chat',
+        {
           mode: chatMode,
           catalogSummary,
           catalog: compactCatalogPayload,
           location: coords,
           messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
-        }),
-      });
-
-      const data = (await res.json()) as {
-        text?: string;
-        webSources?: GroundingWebSource[];
-        mapSources?: GroundingMapSource[];
-        suggestedItems?: SuggestedCatalogItem[];
-        error?: string;
-      };
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Assistant request failed.');
-      }
+        },
+        { fallbackError: 'Unable to connect to Sainik Canteen AI right now.' },
+      );
 
       setMessages((prev) => [
         ...prev,
@@ -436,9 +428,7 @@ export function CanteenAIAssistant({
         },
       ]);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to connect to store assistant.',
-      );
+      setErrorMsg(formatAiError(err, 'Unable to connect to store assistant right now.'));
     } finally {
       setSending(false);
     }
@@ -465,17 +455,7 @@ export function CanteenAIAssistant({
     setScanError(null);
     setScanningList(true);
     try {
-      const res = await fetch('/api/gemini/scan-list', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: scanImage?.base64,
-          mimeType: scanImage?.mimeType,
-          listText: scanText.trim(),
-          catalog: compactCatalogPayload,
-        }),
-      });
-      const data = (await res.json()) as {
+      const data = await postAiEndpoint<{
         detectedSummary?: string;
         matchedItems?: Array<{
           productId: string;
@@ -484,12 +464,16 @@ export function CanteenAIAssistant({
           note: string;
         }>;
         unmatchedItems?: Array<{ requestedText: string; reason: string }>;
-        error?: string;
-      };
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to scan shopping list.');
-      }
+      }>(
+        '/api/gemini/scan-list',
+        {
+          imageBase64: scanImage?.base64,
+          mimeType: scanImage?.mimeType,
+          listText: scanText.trim(),
+          catalog: compactCatalogPayload,
+        },
+        { fallbackError: 'Unable to scan shopping list right now.' },
+      );
 
       setScanResult({
         detectedSummary: data.detectedSummary || 'Shopping list analyzed.',
@@ -499,7 +483,7 @@ export function CanteenAIAssistant({
         unmatchedItems: data.unmatchedItems || [],
       });
     } catch (err) {
-      setScanError(err instanceof Error ? err.message : 'Unable to scan list right now.');
+      setScanError(formatAiError(err, 'Unable to scan shopping list right now.'));
     } finally {
       setScanningList(false);
     }
@@ -519,19 +503,15 @@ export function CanteenAIAssistant({
     setBuildingBasket(true);
     try {
       const budgetNum = Number(budgetRaw);
-      const res = await fetch('/api/gemini/smart-basket', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postAiEndpoint<SmartBasketResult>(
+        '/api/gemini/smart-basket',
+        {
           prompt: promptToSend,
           budgetInr: Number.isFinite(budgetNum) && budgetNum > 0 ? budgetNum : undefined,
           catalog: compactCatalogPayload,
-        }),
-      });
-      const data = (await res.json()) as SmartBasketResult & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not build smart basket.');
-      }
+        },
+        { fallbackError: 'Unable to generate smart basket right now.' },
+      );
       setBasketResult({
         title: data.title,
         summary: data.summary,
@@ -540,7 +520,7 @@ export function CanteenAIAssistant({
         tips: data.tips || [],
       });
     } catch (err) {
-      setBasketError(err instanceof Error ? err.message : 'Unable to generate smart basket.');
+      setBasketError(formatAiError(err, 'Unable to generate smart basket right now.'));
     } finally {
       setBuildingBasket(false);
     }
@@ -634,7 +614,12 @@ export function CanteenAIAssistant({
               { id: `out_${Date.now()}_${Math.random()}`, speaker: 'Assistant', text: msg.text! },
             ]);
           } else if (msg.type === 'error') {
-            setLiveError(msg.error || 'Voice connection error.');
+            setLiveError(
+              sanitizeAiErrorMessage(
+                msg.error,
+                'Live voice assistant is temporarily unavailable. Please try again shortly.',
+              ),
+            );
             stopLiveCall();
           } else if (msg.type === 'closed') {
             stopLiveCall();
@@ -645,7 +630,7 @@ export function CanteenAIAssistant({
       };
 
       ws.onerror = () => {
-        setLiveError('Unable to reach live voice server.');
+        setLiveError('Unable to reach live voice server. Please check your connection and try again.');
         stopLiveCall();
       };
 

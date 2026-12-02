@@ -7,33 +7,25 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
-  GoogleGenAI,
   Modality,
   Type,
   type FunctionDeclaration,
   type LiveServerMessage,
 } from '@google/genai';
+import {
+  GEMINI_MODELS,
+  classifyGeminiError,
+  connectGeminiLiveWithRetry,
+  generateContentWithRetry,
+  isGeminiConfigured,
+  sendGeminiErrorResponse,
+} from './server/geminiService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
-
-function createGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in the server environment.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
 
 interface ServerCatalogItem {
   id: string;
@@ -132,7 +124,11 @@ async function startServer() {
 
   // Health check
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'sainik-canteen-barharia' });
+    res.json({
+      ok: true,
+      service: 'sainik-canteen-barharia',
+      aiConfigured: isGeminiConfigured(),
+    });
   });
 
   // Public client configuration for Google Maps JS SDK
@@ -557,7 +553,6 @@ async function startServer() {
         return;
       }
 
-      const ai = createGeminiClient();
       const safeCatalog = sanitizeCatalog(catalog);
       const catalogText =
         safeCatalog.length > 0
@@ -598,11 +593,17 @@ async function startServer() {
         config.tools = [{ functionDeclarations: [suggestStoreItemsTool] }];
       }
 
-      let response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config,
-      });
+      const chatModels = [GEMINI_MODELS.textPrimary, GEMINI_MODELS.textFallback];
+      const firstTurn = await generateContentWithRetry(
+        chatModels,
+        (model) => ({
+          model,
+          contents,
+          config,
+        }),
+        { operationName: `chat:${mode}` },
+      );
+      let response = firstTurn.value;
 
       const suggestedItems: Array<{ productId: string; quantity: number; reason: string }> = [];
 
@@ -640,29 +641,38 @@ async function startServer() {
             };
           });
 
-          response = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: [
-              ...contents,
-              previousContent,
-              {
-                role: 'user',
-                parts: [
-                  {
-                    functionResponse: {
-                      id: call.id,
-                      name: call.name,
-                      response: {
-                        matchedCount: toolSummary.length,
-                        matchedItems: toolSummary,
+          const turn2Models = [
+            firstTurn.modelUsed,
+            ...chatModels.filter((m) => m !== firstTurn.modelUsed),
+          ];
+          const secondTurn = await generateContentWithRetry(
+            turn2Models,
+            (model) => ({
+              model,
+              contents: [
+                ...contents,
+                previousContent,
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      functionResponse: {
+                        id: call.id,
+                        name: call.name,
+                        response: {
+                          matchedCount: toolSummary.length,
+                          matchedItems: toolSummary,
+                        },
                       },
                     },
-                  },
-                ],
-              },
-            ],
-            config,
-          });
+                  ],
+                },
+              ],
+              config,
+            }),
+            { operationName: `chat:${mode}:tool-followup` },
+          );
+          response = secondTurn.value;
         }
       }
 
@@ -712,10 +722,7 @@ async function startServer() {
         mode,
       });
     } catch (error) {
-      console.error('Gemini chat error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Failed to reach Gemini assistant.';
-      res.status(500).json({ error: message });
+      sendGeminiErrorResponse(res, error, 'chat');
     }
   });
 
@@ -746,7 +753,6 @@ async function startServer() {
         return;
       }
 
-      const ai = createGeminiClient();
       const parts: Array<Record<string, unknown>> = [];
 
       if (imageBase64 && typeof imageBase64 === 'string') {
@@ -772,47 +778,51 @@ Instructions:
 5. Return strict JSON matching the schema.`,
       });
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: [{ role: 'user', parts }],
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              detectedSummary: {
-                type: Type.STRING,
-                description: 'Short 1-sentence summary of what was read from the list/photo.',
-              },
-              matchedItems: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    productId: { type: Type.STRING },
-                    requestedText: { type: Type.STRING },
-                    quantity: { type: Type.INTEGER },
-                    note: { type: Type.STRING },
+      const { value: response } = await generateContentWithRetry(
+        [GEMINI_MODELS.textPrimary, GEMINI_MODELS.textFallback],
+        (model) => ({
+          model,
+          contents: [{ role: 'user', parts }],
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                detectedSummary: {
+                  type: Type.STRING,
+                  description: 'Short 1-sentence summary of what was read from the list/photo.',
+                },
+                matchedItems: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      productId: { type: Type.STRING },
+                      requestedText: { type: Type.STRING },
+                      quantity: { type: Type.INTEGER },
+                      note: { type: Type.STRING },
+                    },
+                    required: ['productId', 'requestedText', 'quantity', 'note'],
                   },
-                  required: ['productId', 'requestedText', 'quantity', 'note'],
+                },
+                unmatchedItems: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      requestedText: { type: Type.STRING },
+                      reason: { type: Type.STRING },
+                    },
+                    required: ['requestedText', 'reason'],
+                  },
                 },
               },
-              unmatchedItems: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    requestedText: { type: Type.STRING },
-                    reason: { type: Type.STRING },
-                  },
-                  required: ['requestedText', 'reason'],
-                },
-              },
+              required: ['detectedSummary', 'matchedItems', 'unmatchedItems'],
             },
-            required: ['detectedSummary', 'matchedItems', 'unmatchedItems'],
           },
-        },
-      });
+        }),
+        { operationName: 'scan-list' },
+      );
 
       const parsed = parseJsonResponse<{
         detectedSummary: string;
@@ -860,10 +870,7 @@ Instructions:
         unmatchedItems: (parsed.unmatchedItems || []).slice(0, 20),
       });
     } catch (error) {
-      console.error('Gemini scan-list error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Unable to scan shopping list.';
-      res.status(500).json({ error: message });
+      sendGeminiErrorResponse(res, error, 'scan-list');
     }
   });
 
@@ -893,10 +900,11 @@ Instructions:
           ? `Target Budget Cap: Keep total at or under ₹${Math.round(budgetInr)} whenever possible.`
           : 'No strict budget cap specified; pick practical family-value quantities.';
 
-      const ai = createGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Build a curated Sainik Canteen Barharia shopping basket for this customer request:
+      const { value: response } = await generateContentWithRetry(
+        [GEMINI_MODELS.textPrimary, GEMINI_MODELS.textFallback],
+        (model) => ({
+          model,
+          contents: `Build a curated Sainik Canteen Barharia shopping basket for this customer request:
 "${cleanPrompt.slice(0, 600)}"
 ${budgetLine}
 
@@ -907,34 +915,36 @@ Rules:
 - Select ONLY exact productId values from the IN_STOCK catalog above.
 - Choose realistic quantities (1-5) suited to a Barharia household.
 - Include 2-3 short practical tips (e.g. cooking tip, storage advice, or free-delivery savings tip).`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              title: { type: Type.STRING },
-              summary: { type: Type.STRING },
-              items: {
-                type: Type.ARRAY,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                summary: { type: Type.STRING },
                 items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    productId: { type: Type.STRING },
-                    quantity: { type: Type.INTEGER },
-                    note: { type: Type.STRING },
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      productId: { type: Type.STRING },
+                      quantity: { type: Type.INTEGER },
+                      note: { type: Type.STRING },
+                    },
+                    required: ['productId', 'quantity', 'note'],
                   },
-                  required: ['productId', 'quantity', 'note'],
+                },
+                tips: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
                 },
               },
-              tips: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
+              required: ['title', 'summary', 'items', 'tips'],
             },
-            required: ['title', 'summary', 'items', 'tips'],
           },
-        },
-      });
+        }),
+        { operationName: 'smart-basket' },
+      );
 
       const parsed = parseJsonResponse<{
         title: string;
@@ -970,10 +980,7 @@ Rules:
         tips: (parsed.tips || []).slice(0, 4),
       });
     } catch (error) {
-      console.error('Gemini smart-basket error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Unable to generate smart basket.';
-      res.status(500).json({ error: message });
+      sendGeminiErrorResponse(res, error, 'smart-basket');
     }
   });
 
@@ -999,20 +1006,21 @@ Rules:
       const allowedVoices = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
       const safeVoice = allowedVoices.has(voiceName) ? voiceName : 'Kore';
 
-      const ai = createGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
+      const buildTtsParams = (model: string, includeSpeechMetadata: boolean) => ({
+        model,
         contents: [
           {
             role: 'user',
             parts: [
-              {
-                text: cleanedText,
-                speechMetadata: {
-                  style:
-                    'Warm, helpful, natural Indian neighborhood grocery store assistant speaking clearly',
-                },
-              } as unknown as { text: string },
+              includeSpeechMetadata
+                ? ({
+                    text: cleanedText,
+                    speechMetadata: {
+                      style:
+                        'Warm, helpful, natural Indian neighborhood grocery store assistant speaking clearly',
+                    },
+                  } as unknown as { text: string })
+                : { text: cleanedText },
             ],
           },
         ],
@@ -1026,11 +1034,35 @@ Rules:
         },
       });
 
+      let response;
+      try {
+        ({ value: response } = await generateContentWithRetry(
+          [GEMINI_MODELS.ttsPrimary],
+          (model) => buildTtsParams(model, true),
+          { operationName: 'tts' },
+        ));
+      } catch (firstErr) {
+        const classified = classifyGeminiError(firstErr);
+        if (classified.isModelUnsupported) {
+          ({ value: response } = await generateContentWithRetry(
+            [GEMINI_MODELS.ttsPrimary],
+            (model) => buildTtsParams(model, false),
+            { operationName: 'tts:plain-part' },
+          ));
+        } else {
+          throw firstErr;
+        }
+      }
+
       const base64Audio =
         response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
 
       if (!base64Audio) {
-        res.status(502).json({ error: 'Speech audio was not returned by Gemini TTS.' });
+        res.status(502).json({
+          error: 'Speech audio was not returned by the voice service. Please try again.',
+          code: 'AI_BAD_GATEWAY',
+          retryable: true,
+        });
         return;
       }
 
@@ -1040,14 +1072,11 @@ Rules:
         mimeType: 'audio/wav',
       });
     } catch (error) {
-      console.error('Gemini TTS error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Unable to generate voice audio.';
-      res.status(500).json({ error: message });
+      sendGeminiErrorResponse(res, error, 'tts');
     }
   });
 
-  // 5. Admin AI Product Catalog Auto-Fill (gemini-4-hydrogen)
+  // 5. Admin AI Product Catalog Auto-Fill (gemini-4-hydrogen with fallback)
   app.post('/api/gemini/admin/product-autofill', async (req, res) => {
     try {
       const {
@@ -1075,7 +1104,6 @@ Rules:
           ? categories.map((c) => `${c.id} (${c.label})`).join(', ')
           : 'grocery (Grocery), personal_care (Personal Care), home_essentials (Home Essentials), electronics (Electronics)';
 
-      const ai = createGeminiClient();
       const parts: Array<Record<string, unknown>> = [];
 
       if (imageBase64 && typeof imageBase64 === 'string') {
@@ -1102,36 +1130,40 @@ Generate accurate, realistic Indian retail listing details:
 - Typical Indian local market MRP (INR integer) and slightly discounted canteen selling price (INR integer <= MRP).`,
       });
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: [{ role: 'user', parts }],
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              name: { type: Type.STRING },
-              hindiName: { type: Type.STRING },
-              brand: { type: Type.STRING },
-              category: { type: Type.STRING },
-              unit: { type: Type.STRING },
-              description: { type: Type.STRING },
-              suggestedMrp: { type: Type.INTEGER },
-              suggestedPrice: { type: Type.INTEGER },
+      const { value: response } = await generateContentWithRetry(
+        [GEMINI_MODELS.textPrimary, GEMINI_MODELS.textFallback],
+        (model) => ({
+          model,
+          contents: [{ role: 'user', parts }],
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                name: { type: Type.STRING },
+                hindiName: { type: Type.STRING },
+                brand: { type: Type.STRING },
+                category: { type: Type.STRING },
+                unit: { type: Type.STRING },
+                description: { type: Type.STRING },
+                suggestedMrp: { type: Type.INTEGER },
+                suggestedPrice: { type: Type.INTEGER },
+              },
+              required: [
+                'name',
+                'hindiName',
+                'brand',
+                'category',
+                'unit',
+                'description',
+                'suggestedMrp',
+                'suggestedPrice',
+              ],
             },
-            required: [
-              'name',
-              'hindiName',
-              'brand',
-              'category',
-              'unit',
-              'description',
-              'suggestedMrp',
-              'suggestedPrice',
-            ],
           },
-        },
-      });
+        }),
+        { operationName: 'admin/product-autofill' },
+      );
 
       const parsed = parseJsonResponse<{
         name: string;
@@ -1146,10 +1178,7 @@ Generate accurate, realistic Indian retail listing details:
 
       res.json(parsed);
     } catch (error) {
-      console.error('Gemini admin product-autofill error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Unable to auto-fill product details.';
-      res.status(500).json({ error: message });
+      sendGeminiErrorResponse(res, error, 'admin/product-autofill');
     }
   });
 
@@ -1177,10 +1206,11 @@ Generate accurate, realistic Indian retail listing details:
         return;
       }
 
-      const ai = createGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `You are an Operations & Inventory Advisor for Sainik Canteen Barharia (Barharia, Siwan, Bihar).
+      const { value: response } = await generateContentWithRetry(
+        [GEMINI_MODELS.textPrimary, GEMINI_MODELS.textFallback],
+        (model) => ({
+          model,
+          contents: `You are an Operations & Inventory Advisor for Sainik Canteen Barharia (Barharia, Siwan, Bihar).
 Analyze the following aggregated, privacy-safe store snapshot and give practical retail management insights:
 
 ${JSON.stringify(metrics, null, 2)}
@@ -1191,44 +1221,46 @@ Provide:
 - Up to 5 restockPriorities based on lowStockItems and topOrderedItems.
 - 2-3 localityInsights about Barharia area demand & delivery coverage.
 - 3 concrete actionItems the manager can take right now.`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              headline: { type: Type.STRING },
-              summary: { type: Type.STRING },
-              restockPriorities: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    itemName: { type: Type.STRING },
-                    urgency: { type: Type.STRING },
-                    reason: { type: Type.STRING },
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                headline: { type: Type.STRING },
+                summary: { type: Type.STRING },
+                restockPriorities: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      itemName: { type: Type.STRING },
+                      urgency: { type: Type.STRING },
+                      reason: { type: Type.STRING },
+                    },
+                    required: ['itemName', 'urgency', 'reason'],
                   },
-                  required: ['itemName', 'urgency', 'reason'],
+                },
+                localityInsights: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                actionItems: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
                 },
               },
-              localityInsights: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              actionItems: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
+              required: [
+                'headline',
+                'summary',
+                'restockPriorities',
+                'localityInsights',
+                'actionItems',
+              ],
             },
-            required: [
-              'headline',
-              'summary',
-              'restockPriorities',
-              'localityInsights',
-              'actionItems',
-            ],
           },
-        },
-      });
+        }),
+        { operationName: 'admin/business-insights' },
+      );
 
       const parsed = parseJsonResponse<{
         headline: string;
@@ -1240,14 +1272,11 @@ Provide:
 
       res.json(parsed);
     } catch (error) {
-      console.error('Gemini admin business-insights error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Unable to generate store operations briefing.';
-      res.status(500).json({ error: message });
+      sendGeminiErrorResponse(res, error, 'admin/business-insights');
     }
   });
 
-  // 7. Audio Transcription using gemini-3.5-transcribe
+  // 7. Audio Transcription (gemini-3.5-transcribe with multimodal fallback)
   app.post('/api/gemini/transcribe', async (req, res) => {
     try {
       const { audioBase64, mimeType = 'audio/webm' } = req.body as {
@@ -1260,30 +1289,30 @@ Provide:
         return;
       }
 
-      const ai = createGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.5-transcribe',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: audioBase64,
+      const { value: response } = await generateContentWithRetry(
+        [GEMINI_MODELS.transcribePrimary, ...GEMINI_MODELS.transcribeFallbacks],
+        (model) => ({
+          model,
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType,
+                  data: audioBase64,
+                },
               },
-            },
-            {
-              text: 'Transcribe this audio accurately. It may be in English, Hindi, or Hinglish about grocery items, electronics, or local store queries. Return only the clean transcription text.',
-            },
-          ],
-        },
-      });
+              {
+                text: 'Transcribe this audio accurately. It may be in English, Hindi, or Hinglish about grocery items, electronics, or local store queries. Return only the clean transcription text, or an empty string if there is no speech.',
+              },
+            ],
+          },
+        }),
+        { operationName: 'transcribe' },
+      );
 
       res.json({ text: (response.text || '').trim() });
     } catch (error) {
-      console.error('Gemini transcribe error:', error);
-      const message =
-        error instanceof Error ? error.message : 'Audio transcription failed.';
-      res.status(500).json({ error: message });
+      sendGeminiErrorResponse(res, error, 'transcribe');
     }
   });
 
@@ -1319,95 +1348,105 @@ Provide:
   });
 
   wss.on('connection', async (clientWs: WebSocket) => {
-    let session: Awaited<ReturnType<GoogleGenAI['live']['connect']>> | null = null;
+    let session: Awaited<ReturnType<typeof connectGeminiLiveWithRetry>>['value'] | null = null;
     try {
-      const ai = createGeminiClient();
-      session = await ai.live.connect({
-        model: 'gemini-3.8-live',
-        config: {
-          responseModalities: [Modality.AUDIO],
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: 'Zephyr' },
+      const liveConnection = await connectGeminiLiveWithRetry(
+        [GEMINI_MODELS.livePrimary],
+        (model) => ({
+          model,
+          config: {
+            responseModalities: [Modality.AUDIO],
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: 'Zephyr' },
+              },
             },
+            systemInstruction:
+              CANTEEN_SYSTEM_INSTRUCTION +
+              '\nYou are speaking live on a voice call with a Sainik Canteen Barharia customer. Keep spoken answers brief, warm, and natural.',
           },
-          systemInstruction:
-            CANTEEN_SYSTEM_INSTRUCTION +
-            '\nYou are speaking live on a voice call with a Sainik Canteen Barharia customer. Keep spoken answers brief, warm, and natural.',
-        },
-        callbacks: {
-          onopen: () => {
-            if (clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(JSON.stringify({ type: 'ready' }));
-            }
-          },
-          onmessage: (message: LiveServerMessage) => {
-            if (clientWs.readyState !== WebSocket.OPEN) return;
-            const content = message.serverContent;
-            if (content?.inputTranscription?.text) {
-              clientWs.send(
-                JSON.stringify({
-                  type: 'inputTranscript',
-                  text: content.inputTranscription.text,
-                }),
-              );
-            }
-            if (content?.outputTranscription?.text) {
-              clientWs.send(
-                JSON.stringify({
-                  type: 'outputTranscript',
-                  text: content.outputTranscription.text,
-                }),
-              );
-            }
-            for (const part of content?.modelTurn?.parts ?? []) {
-              if (part.inlineData?.data) {
+          callbacks: {
+            onopen: () => {
+              if (clientWs.readyState === WebSocket.OPEN) {
+                clientWs.send(JSON.stringify({ type: 'ready' }));
+              }
+            },
+            onmessage: (message: LiveServerMessage) => {
+              if (clientWs.readyState !== WebSocket.OPEN) return;
+              const content = message.serverContent;
+              if (content?.inputTranscription?.text) {
                 clientWs.send(
                   JSON.stringify({
-                    type: 'audio',
-                    audio: part.inlineData.data,
+                    type: 'inputTranscript',
+                    text: content.inputTranscription.text,
                   }),
                 );
               }
-            }
-            if (content?.interrupted) {
-              clientWs.send(JSON.stringify({ type: 'interrupted' }));
-            }
-            if (content?.turnComplete) {
-              clientWs.send(JSON.stringify({ type: 'turnComplete' }));
-            }
-          },
-          onerror: (err: unknown) => {
-            console.error('Gemini Live session error:', err);
-            if (clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(
-                JSON.stringify({
-                  type: 'error',
-                  error:
-                    err instanceof Error ? err.message : 'Live voice session error.',
-                }),
+              if (content?.outputTranscription?.text) {
+                clientWs.send(
+                  JSON.stringify({
+                    type: 'outputTranscript',
+                    text: content.outputTranscription.text,
+                  }),
+                );
+              }
+              for (const part of content?.modelTurn?.parts ?? []) {
+                if (part.inlineData?.data) {
+                  clientWs.send(
+                    JSON.stringify({
+                      type: 'audio',
+                      audio: part.inlineData.data,
+                    }),
+                  );
+                }
+              }
+              if (content?.interrupted) {
+                clientWs.send(JSON.stringify({ type: 'interrupted' }));
+              }
+              if (content?.turnComplete) {
+                clientWs.send(JSON.stringify({ type: 'turnComplete' }));
+              }
+            },
+            onerror: (err: unknown) => {
+              const classified = classifyGeminiError(err);
+              console.error(
+                `[Gemini:live-voice] Session error (${classified.code}): ${classified.upstreamDetail}`,
               );
-            }
+              if (clientWs.readyState === WebSocket.OPEN) {
+                clientWs.send(
+                  JSON.stringify({
+                    type: 'error',
+                    code: classified.code,
+                    retryable: classified.retryable,
+                    error: classified.userMessage,
+                  }),
+                );
+              }
+            },
+            onclose: () => {
+              if (clientWs.readyState === WebSocket.OPEN) {
+                clientWs.send(JSON.stringify({ type: 'closed' }));
+              }
+            },
           },
-          onclose: () => {
-            if (clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(JSON.stringify({ type: 'closed' }));
-            }
-          },
-        },
-      });
+        }),
+        { operationName: 'live-voice' },
+      );
+      session = liveConnection.value;
     } catch (error) {
-      console.error('Failed to open Gemini Live session:', error);
+      const classified = classifyGeminiError(error);
+      console.error(
+        `[Gemini:live-voice] Failed to open Live session (${classified.code}): ${classified.upstreamDetail}`,
+      );
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.send(
           JSON.stringify({
             type: 'error',
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Unable to start live voice conversation.',
+            code: classified.code,
+            retryable: classified.retryable,
+            error: classified.userMessage,
           }),
         );
         clientWs.close();

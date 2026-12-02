@@ -48,6 +48,7 @@ import {
   type OwnershipTransferRequest,
   type PaymentMethod,
   type Product,
+  type ProductReview,
   type SavedAddress,
   type StaffInvitation,
   type StoreSettings,
@@ -2541,3 +2542,109 @@ export async function adminReplyToOrderFeedback(params: {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+// ============================================================================
+// PRODUCT STAR RATINGS & CUSTOMER REVIEWS
+// ============================================================================
+
+export function buildProductReviewId(productId: string, userId: string): string {
+  const cleanProductId = sanitizeId(productId).slice(0, 60);
+  const cleanUserId = sanitizeId(userId).slice(0, 60);
+  return `${cleanProductId}__${cleanUserId}`;
+}
+
+export function subscribeProductReviews(
+  productId: string,
+  onData: (reviews: ProductReview[]) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  const cleanProductId = sanitizeId(productId);
+  const path = `product_reviews?productId=${cleanProductId}`;
+  const q = query(
+    collection(db, 'product_reviews'),
+    where('productId', '==', cleanProductId),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({ ...(d.data() as ProductReview), id: d.id }))
+        .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    },
+  );
+}
+
+export async function submitProductReview(params: {
+  productId: string;
+  userId: string;
+  userDisplayName: string;
+  rating: number;
+  comment: string;
+}): Promise<ProductReview> {
+  const cleanProductId = sanitizeId(params.productId);
+  const cleanUserId = sanitizeId(params.userId);
+  const reviewId = buildProductReviewId(cleanProductId, cleanUserId);
+  const cleanDisplayName = params.userDisplayName.trim().slice(0, 80) || 'Customer';
+  const cleanRating = Math.min(5, Math.max(1, Math.round(params.rating)));
+  const cleanComment = params.comment.trim().slice(0, 600);
+
+  const reviewRef = doc(db, 'product_reviews', reviewId);
+  const path = `product_reviews/${reviewId}`;
+  const nowTs = serverTimestamp();
+
+  try {
+    const existingSnap = await getDoc(reviewRef);
+    if (existingSnap.exists()) {
+      await updateDoc(reviewRef, {
+        userDisplayName: cleanDisplayName,
+        rating: cleanRating,
+        comment: cleanComment,
+        updatedAt: nowTs,
+      });
+      return {
+        ...(existingSnap.data() as ProductReview),
+        id: reviewId,
+        userDisplayName: cleanDisplayName,
+        rating: cleanRating,
+        comment: cleanComment,
+      };
+    }
+
+    const payload = {
+      id: reviewId,
+      productId: cleanProductId,
+      userId: cleanUserId,
+      userDisplayName: cleanDisplayName,
+      rating: cleanRating,
+      comment: cleanComment,
+      createdAt: nowTs,
+      updatedAt: nowTs,
+    };
+    await setDoc(reviewRef, payload);
+    return {
+      ...payload,
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function deleteProductReview(reviewId: string): Promise<void> {
+  const cleanId = reviewId.trim().slice(0, 128);
+  const path = `product_reviews/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'product_reviews', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+

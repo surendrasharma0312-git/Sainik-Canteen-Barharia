@@ -29,6 +29,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { formatAiError, postAiEndpoint } from '../utils/aiClient';
 import {
   adminApproveOrUpdateDeliveryBoy,
   adminDeleteCategory,
@@ -493,18 +494,7 @@ export function AdminDashboard({
         mimeType = photoFile.type || 'image/jpeg';
       }
 
-      const res = await fetch('/api/gemini/admin/product-autofill', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          hint,
-          imageBase64,
-          mimeType,
-          categories: categories.map((c) => ({ id: c.id, label: c.label })),
-        }),
-      });
-
-      const data = (await res.json()) as {
+      const data = await postAiEndpoint<{
         name?: string;
         hindiName?: string;
         brand?: string;
@@ -513,12 +503,16 @@ export function AdminDashboard({
         description?: string;
         suggestedMrp?: number;
         suggestedPrice?: number;
-        error?: string;
-      };
-
-      if (!res.ok) {
-        throw new Error(data.error || 'AI product auto-fill failed.');
-      }
+      }>(
+        '/api/gemini/admin/product-autofill',
+        {
+          hint,
+          imageBase64,
+          mimeType,
+          categories: categories.map((c) => ({ id: c.id, label: c.label })),
+        },
+        { fallbackError: 'Unable to auto-fill product details right now.' },
+      );
 
       const validCategory = categories.some((c) => c.id === data.category)
         ? (data.category as ProductCategory)
@@ -549,7 +543,7 @@ export function AdminDashboard({
     } catch (err) {
       setFeedback({
         tone: 'rose',
-        text: err instanceof Error ? err.message : 'Unable to auto-fill product details.',
+        text: formatAiError(err, 'Unable to auto-fill product details right now.'),
       });
     } finally {
       setAiAutofilling(false);
@@ -596,10 +590,9 @@ export function AdminDashboard({
           inStock: p.inStock,
         }));
 
-      const res = await fetch('/api/gemini/admin/business-insights', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const data = await postAiEndpoint<AdminAiInsights>(
+        '/api/gemini/admin/business-insights',
+        {
           metrics: {
             totalOrders: orders.length,
             statusBreakdown,
@@ -613,13 +606,9 @@ export function AdminDashboard({
             onlineRiders: onlineRidersCount,
             totalApprovedRiders: approvedRiders.length,
           },
-        }),
-      });
-
-      const data = (await res.json()) as AdminAiInsights & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not generate AI operations briefing.');
-      }
+        },
+        { fallbackError: 'Unable to generate AI store operations briefing right now.' },
+      );
 
       setAiInsights({
         headline: data.headline,
@@ -630,7 +619,7 @@ export function AdminDashboard({
       });
     } catch (err) {
       setAiInsightsError(
-        err instanceof Error ? err.message : 'Unable to generate AI store insights.',
+        formatAiError(err, 'Unable to generate AI store insights right now.'),
       );
     } finally {
       setAiInsightsLoading(false);

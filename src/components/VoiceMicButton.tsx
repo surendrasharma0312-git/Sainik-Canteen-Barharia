@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Loader2, Mic, Square } from 'lucide-react';
+import { formatAiError, postAiEndpoint } from '../utils/aiClient';
 
 interface VoiceMicButtonProps {
   onTranscribed: (text: string) => void;
@@ -79,19 +80,14 @@ export function VoiceMicButton({
             reader.readAsDataURL(blob);
           });
 
-          const res = await fetch('/api/gemini/transcribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+          const data = await postAiEndpoint<{ text?: string }>(
+            '/api/gemini/transcribe',
+            {
               audioBase64: base64,
               mimeType: preferredMime.split(';')[0],
-            }),
-          });
-
-          const data = (await res.json()) as { text?: string; error?: string };
-          if (!res.ok) {
-            throw new Error(data.error || 'Audio transcription failed.');
-          }
+            },
+            { fallbackError: 'Unable to transcribe audio right now. Please try again.' },
+          );
           if (data.text?.trim()) {
             onTranscribed(data.text.trim());
           } else {
@@ -99,7 +95,7 @@ export function VoiceMicButton({
           }
         } catch (err) {
           onError?.(
-            err instanceof Error ? err.message : 'Unable to transcribe audio right now.',
+            formatAiError(err, 'Unable to transcribe audio right now. Please try again.'),
           );
         } finally {
           setIsTranscribing(false);

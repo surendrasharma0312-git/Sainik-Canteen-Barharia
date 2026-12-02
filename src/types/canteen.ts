@@ -392,3 +392,15 @@ export interface OrderFeedback {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export interface ProductReview {
+  id: string;
+  productId: string;
+  userId: string;
+  userDisplayName: string;
+  rating: number;
+  comment: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
